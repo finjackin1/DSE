@@ -30,9 +30,12 @@ public partial class SetupWizardWindow : Window
         RenderMissing();
     }
 
+    private readonly Dictionary<DependencyState, (Button Btn, TextBlock Status)> _linhas = new();
+
     private void RenderMissing()
     {
         DependencyList.Children.Clear();
+        _linhas.Clear();
         foreach (var dep in _installer.GetMissing())
         {
             DependencyList.Children.Add(BuildDependencyRow(dep));
@@ -70,6 +73,7 @@ public partial class SetupWizardWindow : Window
             VerticalAlignment = VerticalAlignment.Center,
             MinWidth = 130
         };
+        _linhas[dep] = (btn, statusText);
         btn.Click += async (_, _) => await OnInstallClick(dep, btn, statusText);
         Grid.SetColumn(btn, 1);
         grid.Children.Add(btn);
@@ -94,29 +98,89 @@ public partial class SetupWizardWindow : Window
             return;
         }
 
+        await InstalarUma(dep, btn, statusText);
+        FecharSeCompleto();
+    }
+
+    private bool _ocupado;
+
+    /// <summary>Baixa, abre o instalador, espera ele terminar e confere sozinho.</summary>
+    private async Task InstalarUma(DependencyState dep, Button btn, TextBlock statusText)
+    {
+        if (_ocupado) return;
+        _ocupado = true;
+        InstallAllButton.IsEnabled = false;
+        RecheckButton.IsEnabled = false;
         btn.IsEnabled = false;
         btn.Content = "Baixando...";
         statusText.Text = "baixando o instalador oficial...";
         statusText.Foreground = (Brush)FindResource("AccentBrush");
 
-        bool ok = await _installer.TryDownloadAndRunInstallerAsync(dep);
+        try
+        {
+            // O texto muda quando o instalador abre (o download termina antes disso).
+            var tarefa = _installer.InstallAsync(dep);
+            _ = Task.Delay(4000).ContinueWith(_ => Dispatcher.BeginInvoke(() =>
+            {
+                if (!tarefa.IsCompleted)
+                {
+                    btn.Content = "Instalando...";
+                    statusText.Text = "conclua o instalador que abriu (aceite o pedido de administrador)";
+                }
+            }));
+            var r = await tarefa;
 
-        if (ok)
-        {
-            statusText.Text = "instalador aberto — conclua, e REINICIE o PC ao terminar";
-            statusText.Foreground = (Brush)FindResource("ConnectedBrush");
-            btn.Content = "Instalador aberto";
-            // Fica desabilitado; o usuário conclui e usa "verificar de novo".
+            if (r.NowInstalled)
+            {
+                statusText.Text = r.ExitCode is 3010 or 1641
+                    ? "instalado — REINICIE o PC para o Windows carregar o driver"
+                    : "instalado ✓";
+                statusText.Foreground = (Brush)FindResource("ConnectedBrush");
+                btn.Content = "Instalado";
+                btn.Tag = "ok";
+            }
+            else if (r.Started)
+            {
+                // Instalador abriu e fechou, mas o driver não apareceu: cancelou ou pede reinício.
+                statusText.Text = r.ExitCode is 3010 or 1641
+                    ? "instalado — REINICIE o PC e abra o DSE de novo"
+                    : "não concluiu — tente de novo (ou reinicie o PC se o instalador pediu)";
+                statusText.Foreground = (Brush)FindResource("DisconnectedBrush");
+                btn.Content = "Tentar de novo";
+                btn.IsEnabled = true;
+            }
+            else
+            {
+                // Plano B: próximo clique abre a página oficial (via Tag "manual").
+                statusText.Text = "download automático falhou — baixe manualmente";
+                statusText.Foreground = (Brush)FindResource("DisconnectedBrush");
+                btn.Content = "Baixar manualmente";
+                btn.Tag = "manual";
+                btn.IsEnabled = true;
+            }
         }
-        else
+        finally
         {
-            // Plano B: próximo clique abre a página oficial (via Tag "manual").
-            statusText.Text = "download automático falhou — baixe manualmente";
-            statusText.Foreground = (Brush)FindResource("DisconnectedBrush");
-            btn.Content = "Baixar manualmente";
-            btn.Tag = "manual";
-            btn.IsEnabled = true;
+            _ocupado = false;
+            InstallAllButton.IsEnabled = true;
+            RecheckButton.IsEnabled = true;
         }
+    }
+
+    private async void OnInstallAllClick(object sender, RoutedEventArgs e)
+    {
+        foreach (var dep in _installer.GetMissing().ToList())
+        {
+            if (!_linhas.TryGetValue(dep, out var l) || l.Btn.Tag as string == "ok") continue;
+            await InstalarUma(dep, l.Btn, l.Status);
+        }
+        FecharSeCompleto();
+    }
+
+    /// <summary>Se tudo foi instalado, fecha: o App revalida e liga o monitor sozinho.</summary>
+    private void FecharSeCompleto()
+    {
+        if (_installer.CheckAll()) Close();
     }
 
     private void OpenPage(string url)

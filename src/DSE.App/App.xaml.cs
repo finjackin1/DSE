@@ -371,7 +371,10 @@ public partial class App : Application
             _assistente.Activate();
             return;
         }
+        // Verificador NOVO começa "não checado": sem CheckAll() o assistente abria
+        // com a lista vazia (GetMissing só devolve o que está "Missing").
         var installer = new DependencyInstaller();
+        installer.CheckAll();
         _assistente = new SetupWizardWindow(installer, _watcher!);
         _assistente.Closed += (_, _) =>
         {

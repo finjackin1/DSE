@@ -22,17 +22,22 @@
                    Foreground="{StaticResource TextBrush}" Margin="0,0,0,4"/>
         <TextBlock Grid.Row="1" TextWrapping="Wrap" FontSize="11"
                    Foreground="{StaticResource MutedBrush}" Margin="0,0,0,16">
-            O DSE precisa dos drivers abaixo pra funcionar. Clique em "Instalar" que ele
-            baixa e abre o instalador oficial pra você. Depois de instalar, é MUITO
-            recomendado REINICIAR o computador — o Windows precisa disso pra carregar os
-            drivers direito (senão o controle virtual pode falhar ao criar). Após reiniciar,
-            abra o DSE de novo.
+            O DSE precisa dos drivers abaixo pra funcionar. Clique em "Instalar tudo que
+            falta": o DSE baixa e abre cada instalador oficial (aceite o pedido de
+            administrador), espera terminar e confere sozinho. Se o instalador ou o DSE
+            pedir, REINICIE o computador — o Windows precisa disso pra carregar os
+            drivers direito (senão o controle virtual pode falhar ao criar).
         </TextBlock>
 
         <StackPanel x:Name="DependencyList" Grid.Row="2"/>
 
-        <Button Grid.Row="3" x:Name="RecheckButton" Content="Já instalei — verificar de novo"
-                Style="{StaticResource SecondaryButton}" HorizontalAlignment="Stretch"
-                Click="OnRecheckClick" Margin="0,8,0,0"/>
+        <StackPanel Grid.Row="3">
+            <Button x:Name="InstallAllButton" Content="Instalar tudo que falta"
+                    Style="{StaticResource PrimaryButton}" HorizontalAlignment="Stretch"
+                    Click="OnInstallAllClick" Margin="0,8,0,0"/>
+            <Button x:Name="RecheckButton" Content="Já instalei — verificar de novo"
+                    Style="{StaticResource SecondaryButton}" HorizontalAlignment="Stretch"
+                    Click="OnRecheckClick" Margin="0,8,0,0"/>
+        </StackPanel>
     </Grid>
 </Window>

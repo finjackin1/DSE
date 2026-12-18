@@ -78,33 +78,74 @@ public sealed class DependencyInstaller
     /// </summary>
     public async Task<bool> TryDownloadAndRunInstallerAsync(DependencyState dep)
     {
+        var r = await InstallAsync(dep);
+        return r.Started;
+    }
+
+    public sealed record InstallResult(bool Started, int ExitCode, bool NowInstalled);
+
+    /// <summary>
+    /// Baixa, abre o instalador oficial, ESPERA ele fechar e confere de novo se a
+    /// dependência apareceu. Started=false → download/execução falhou (plano B manual).
+    /// ExitCode 3010 / 1641 = instalou mas pede reinício; 1602/1223 = cancelou.
+    /// </summary>
+    public async Task<InstallResult> InstallAsync(DependencyState dep)
+    {
+        string? tempPath = null;
         try
         {
-            var tempPath = Path.Combine(Path.GetTempPath(),
+            tempPath = Path.Combine(Path.GetTempPath(),
                 $"DSE_{dep.Name.Replace(" ", "")}_{Guid.NewGuid():N}.exe");
 
             using (var http = new HttpClient())
             {
                 http.Timeout = TimeSpan.FromMinutes(3);
-                var bytes = await http.GetByteArrayAsync(dep.InstallerUrl);
+                http.DefaultRequestHeaders.UserAgent.ParseAdd("DSE-Setup");
+                using var resp = await http.GetAsync(dep.InstallerUrl);
+                resp.EnsureSuccessStatusCode();
+                var bytes = await resp.Content.ReadAsByteArrayAsync();
+                if (bytes.Length < 100_000) throw new InvalidDataException("download incompleto");
                 await File.WriteAllBytesAsync(tempPath, bytes);
             }
 
-            // Abre o instalador. UseShellExecute=true deixa o Windows lidar
-            // com o prompt de elevação (UAC) do instalador assinado.
-            Process.Start(new ProcessStartInfo
+            // UseShellExecute=true deixa o Windows lidar com o prompt de
+            // elevação (UAC) do instalador assinado.
+            using var proc = Process.Start(new ProcessStartInfo
             {
                 FileName = tempPath,
                 UseShellExecute = true
             });
+            if (proc == null) return new InstallResult(false, -1, false);
 
-            return true;
+            await proc.WaitForExitAsync();
+            int code = proc.ExitCode;
+
+            // Dá um tempo pro serviço/driver registrar e confere de verdade.
+            bool ok = false;
+            for (int i = 0; i < 6 && !ok; i++)
+            {
+                if (i > 0) await Task.Delay(1000);
+                ok = IsInstalledNow(dep);
+            }
+            return new InstallResult(true, code, ok);
         }
         catch
         {
-            // Qualquer falha (download, antivírus, execução) -> plano B manual.
-            return false;
+            // Qualquer falha (download, antivírus, execução, UAC negado) -> plano B manual.
+            return new InstallResult(false, -1, false);
         }
+        finally
+        {
+            try { if (tempPath != null && File.Exists(tempPath)) File.Delete(tempPath); } catch { /* ainda em uso */ }
+        }
+    }
+
+    /// <summary>Confere UMA dependência agora e atualiza o estado dela.</summary>
+    public bool IsInstalledNow(DependencyState dep)
+    {
+        if (ReferenceEquals(dep, ViGEmBusState)) CheckViGEmBus();
+        else if (ReferenceEquals(dep, HidHideState)) CheckHidHide();
+        return dep.Status == DependencyStatus.Installed;
     }
 
     private void CheckViGEmBus()
