@@ -7,12 +7,6 @@ public sealed class AppSettings
 {
     public bool StartWithWindows { get; set; } = true;
 
-    // Quando um controle já conectado por Bluetooth também é plugado via USB,
-    // desliga o Bluetooth automaticamente (evita conexão duplicada e gasto de
-    // bateria à toa). Equivalente ao "Auto-Disable BT when connecting to USB"
-    // do DS4Windows.
-    public bool AutoDisableBluetoothOnUsb { get; set; } = true;
-
     // Abrir a janela principal em primeiro plano ao iniciar o programa
     // (desligado = inicia só na bandeja). Toggle na barra de título.
     public bool OpenWindowOnStartup { get; set; } = true;

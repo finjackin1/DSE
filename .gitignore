@@ -28,6 +28,7 @@ docs/contexto/
 docs/historico/
 .claude/
 CLAUDE.md
+AGENTS.md
 
 # Relatorios de teste gerados em execucao
 relatorios/

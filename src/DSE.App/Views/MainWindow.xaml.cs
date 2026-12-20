@@ -89,6 +89,7 @@ public partial class MainWindow : Window
         SourceInitialized += (_, _) => CantosWindows11();
 
         _watcher.ControllerConnected += OnControllerConnected;
+        _watcher.ControllerConnectedDisabled += OnControllerConnectedDisabled;
         _watcher.ControllerDisconnected += OnControllerDisconnected;
         _watcher.DeviceDisabledByUser += OnDeviceDisabledByUser;
         _watcher.ProfileChanged += OnProfileChanged;
@@ -375,7 +376,7 @@ public partial class MainWindow : Window
 
             var (pct, carregando) = _watcher.GetBattery(serial);
             var bateria = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 4, 0) };
-            if (Ativo(serial) && pct >= 0)
+            if (pct >= 0)
             {
                 bateria.Children.Add(BuildBatteryIcon(pct, carregando));
                 bateria.Children.Add(new TextBlock
@@ -567,6 +568,15 @@ public partial class MainWindow : Window
             Pintar();
         });
 
+    /// <summary>Controle que chegou já com a emulação desativada (guardada por controle): card sem sessão.</summary>
+    private void OnControllerConnectedDisabled(ActiveControllerInfo info) =>
+        Dispatcher.Invoke(() =>
+        {
+            Guardar(info);
+            _desativados.Add(info.Serial);
+            Pintar();
+        });
+
     private void OnControllerDisconnected(string serial) =>
         Dispatcher.Invoke(() =>
         {
@@ -721,8 +731,9 @@ public partial class MainWindow : Window
             var info = _infos[serial];
             var (pct, carregando) = _watcher.GetBattery(serial);
             var nome = NomeDe(info) + (info.IsBluetooth ? " · Bluetooth" : " · USB");
-            if (!Ativo(serial)) menu.Items.Add(Info(nome, "sem emulação"));
-            else if (pct >= 0) menu.Items.Add(Info(nome, carregando ? $"{pct}% · carregando" : $"{pct}%", BatteryColor(pct)));
+            var semEmulacao = Ativo(serial) ? "" : " · sem emulação";
+            if (pct >= 0) menu.Items.Add(Info(nome, (carregando ? $"{pct}% · carregando" : $"{pct}%") + semEmulacao, BatteryColor(pct)));
+            else if (!Ativo(serial)) menu.Items.Add(Info(nome, "sem emulação"));
             else menu.Items.Add(Info(nome));
         }
 
@@ -954,15 +965,6 @@ public partial class MainWindow : Window
             Chave(!_settings.Current.OpenWindowOnStartup, v =>
             {
                 _settings.Current.OpenWindowOnStartup = !v;
-                _settings.Save();
-                return Task.FromResult(true);
-            })));
-
-        PainelPrograma.Children.Add(Linha("Desligar o Bluetooth ao plugar o cabo", "o controle segue só pelo USB, sem conexão dupla",
-            Chave(_settings.Current.AutoDisableBluetoothOnUsb, v =>
-            {
-                _settings.Current.AutoDisableBluetoothOnUsb = v;
-                _watcher.AutoDisableBluetoothOnUsb = v;
                 _settings.Save();
                 return Task.FromResult(true);
             })));
@@ -1270,12 +1272,14 @@ public partial class MainWindow : Window
 
         ConteudoAjuda.Children.Add(PainelAjuda("No controle", new[]
         {
-            ("Share + Options", "alterna o perfil: Xbox 360 ou DualShock 4"),
-            ("PS por 1 s", "desliga o controle (só Bluetooth)"),
-            ("Options + PS por 1 s", "liga ou desliga a emulação"),
+            ("Share por 1 s", "perfil PlayStation (DualShock 4); se já estiver nele, nada muda"),
+            ("Options por 1 s", "perfil Xbox 360; se já estiver nele, nada muda"),
+            ("PS por 1 s, e soltar", "liga ou desliga a emulação (o controle vibra de leve aos 1 s)"),
+            ("PS por 3 s", "desliga o controle (só Bluetooth), sem mexer na emulação"),
             ("Touchpad + PS por 1 s", "troca a luz: cor do perfil ou cor do jogo"),
-        }, "Os atalhos com PS funcionam mesmo com a emulação desativada, com o DSE aberto. Solte assim que " +
-           "sentir a vibração: segurar o PS uns 10 s desliga o controle (isso é do próprio controle)."));
+        }, "Cada controle guarda o seu perfil, a luz e se a emulação está ligada. Os atalhos do PS funcionam " +
+           "mesmo com a emulação desativada, com o DSE aberto. Para só alternar a emulação, solte o PS ao sentir " +
+           "a vibração; para desligar, continue segurando até 3 s."));
 
         ConteudoAjuda.Children.Add(PainelAjuda("Na janela", new[]
         {
@@ -1419,6 +1423,7 @@ public partial class MainWindow : Window
     protected override void OnClosed(EventArgs e)
     {
         _watcher.ControllerConnected -= OnControllerConnected;
+        _watcher.ControllerConnectedDisabled -= OnControllerConnectedDisabled;
         _watcher.ControllerDisconnected -= OnControllerDisconnected;
         _watcher.DeviceDisabledByUser -= OnDeviceDisabledByUser;
         _watcher.ProfileChanged -= OnProfileChanged;

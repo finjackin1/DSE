@@ -52,6 +52,16 @@ public static class Ds4LightbarReport
     /// acendido a luz de jogador. Um report normal de lightbar apagaria essa
     /// luz e causaria um piscar; aqui o bit do LED fica desligado.
     /// </summary>
+    public static byte[] BuildUsbRumbleReport(byte rumbleLeft, byte rumbleRight)
+    {
+        var report = new byte[32];
+        report[0] = 0x05;
+        report[1] = 0x01; // SÓ rumble; LED e flash desligados
+        report[3] = rumbleRight;
+        report[4] = rumbleLeft;
+        return report;
+    }
+
     public static byte[] BuildBluetoothRumbleReport(byte rumbleLeft, byte rumbleRight)
     {
         var report = new byte[78];

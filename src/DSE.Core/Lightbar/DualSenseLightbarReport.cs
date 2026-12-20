@@ -185,6 +185,16 @@ public static class DualSenseLightbarReport
     /// confirmação com a emulação desativada, quando quem manda na luz é o
     /// Windows/Steam e não queremos disputar com eles.
     /// </summary>
+    public static byte[] BuildUsbRumbleReport(byte rumbleLeft, byte rumbleRight)
+    {
+        var report = new byte[UsbReportSize];
+        report[0] = UsbReportId;
+        report[1 + OFF_VALID_FLAG0] = FLAG0_VIBRATION_ENABLE;
+        report[1 + OFF_MOTOR_RIGHT] = rumbleRight;
+        report[1 + OFF_MOTOR_LEFT] = rumbleLeft;
+        return report;
+    }
+
     public static byte[] BuildBluetoothRumbleReport(byte seqTag, byte rumbleLeft, byte rumbleRight)
     {
         var report = new byte[78];

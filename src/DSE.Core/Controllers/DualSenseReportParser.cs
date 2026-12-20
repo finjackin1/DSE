@@ -113,8 +113,10 @@ public static class DualSenseReportParser
         //   nibble alto  (bits 4-7) = status de carga
         // Percentual = min(cap * 10 + 5, 100). Status: 0x0=descarregando,
         // 0x1=carregando, 0x2=cheio (100%), 0xA/0xB/0xF = erro.
-        // NÃO VALIDADO em hardware real — offset pode variar; confirmar ao
-        // testar com um DualSense de verdade.
+        // Status fora desses (erro ou valor que o firmware manda durante a
+        // carga) NÃO apaga a bateria: a capacidade continua válida e o
+        // controle está no cabo. Antes isso virava "desconhecido" e o
+        // percentual congelava enquanto carregava.
         int batteryByteIndex = off + 52;
         if (batteryByteIndex < report.Length)
         {
@@ -122,25 +124,9 @@ public static class DualSenseReportParser
             int capacity = batteryByte & 0x0F;
             int chargeStatus = (batteryByte >> 4) & 0x0F;
 
-            switch (chargeStatus)
-            {
-                case 0x0: // descarregando
-                    state.BatteryPercent = Math.Min(capacity * 10 + 5, 100);
-                    state.IsCharging = false;
-                    break;
-                case 0x1: // carregando
-                    state.BatteryPercent = Math.Min(capacity * 10 + 5, 100);
-                    state.IsCharging = true;
-                    break;
-                case 0x2: // cheio
-                    state.BatteryPercent = 100;
-                    state.IsCharging = true;
-                    break;
-                default: // erro de tensão/temperatura/carga — desconhecido
-                    state.BatteryPercent = -1;
-                    state.IsCharging = false;
-                    break;
-            }
+            state.BatteryRaw = batteryByte;
+            state.BatteryPercent = chargeStatus == 0x2 ? 100 : Math.Min(capacity * 10 + 5, 100);
+            state.IsCharging = chargeStatus != 0x0;
         }
 
     }

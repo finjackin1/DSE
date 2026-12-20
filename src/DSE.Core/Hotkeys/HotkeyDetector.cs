@@ -4,39 +4,56 @@ namespace DSE.Core.Hotkeys;
 
 public enum HotkeyEvent
 {
-    ToggleProfile,      // Share + Options
-    PowerOffController, // PS segurado por 1s (sem o Options)
-    ToggleEmulation,    // Options + PS segurados por 1s
-    ToggleLedMode       // Clique no touchpad + PS segurados por 1s
+    SetProfilePs,       // Share segurado por 1s → perfil DualShock 4
+    SetProfileXbox,     // Options segurado por 1s → perfil Xbox 360
+    ToggleEmulation,    // PS segurado 1s–3s e SOLTO → liga/desliga a emulação
+    PowerOffController, // PS segurado por 3s → desliga o controle
+    ToggleLedMode,      // Clique no touchpad + PS segurados por 1s
+    PsHoldCue           // PS chegou em 1s: "pode soltar pra alternar a emulação" (só retorno tátil)
 }
 
 /// <summary>
-/// Detecta combos de botões físicos a partir do stream contínuo de
+/// Detecta atalhos de botões físicos a partir do stream contínuo de
 /// NormalizedInputState. Mantém estado interno (timers, flags de "já disparado")
 /// para evitar disparo repetido enquanto os botões continuam pressionados.
+///
+/// Atalhos:
+///  - Share segurado 1s  → perfil PS (DualShock 4). Já estando nele, nada muda.
+///  - Options segurado 1s → perfil Xbox 360. Mesma regra.
+///  - PS segurado, decidido no SOLTAR:
+///      solto entre 1s e 3s → liga/desliga a emulação;
+///      segurado até 3s     → desliga o controle (dispara no instante dos 3s).
+///    Quem só quer desligar não mexe na emulação (ela só muda ao soltar), e
+///    quem quer alternar a emulação solta ao sentir a vibração dos 1s.
+///  - Touchpad + PS por 1s → modo da luz.
+///
+/// Share/Options junto com o PS cancelam as ações do PS (o PS + Share é o
+/// pareamento do controle; nada do DSE deve disparar no meio disso).
 /// </summary>
 public sealed class HotkeyDetector
 {
-    private const int PsHoldMillisecondsThreshold = 1000;
+    private const int HoldMs = 1000;
+    private const int PowerOffMs = 3000;
 
-    private DateTime? _psPressStartedAt;
-    private bool _psHoldFired;
-    private bool _optionsDuranteSegurada;
-    private bool _touchpadDuranteSegurada;
+    // Começa TRAVADO: o atalho de alternar emulação DESTRÓI a sessão e cria
+    // outra (ou o monitor), e cada uma nasce com um detector novo. Um detector
+    // novo só passa a valer depois de ver PS, Share e Options soltos pelo menos
+    // uma vez — senão contaria de novo uma segurada herdada do anterior e viraria
+    // cascata (desativa, ativa, desativa...). Não basta checar o primeiro estado:
+    // aquele report podia chegar com o botão momentaneamente solto.
+    private bool _aguardandoSoltar = true;
 
-    // O atalho de alternar emulação DESTRÓI a sessão e cria outra (ou o
-    // monitor), e cada uma nasce com um detector novo. Sem isto, o detector
-    // recém-criado vê o PS ainda pressionado, conta o próprio segundo e
-    // dispara de novo — vira cascata: desativa, ativa, desativa, e desliga o
-    // controle se o Options for solto no meio. Um detector novo só passa a
-    // valer depois que o PS for solto pelo menos uma vez.
-    // Começa TRAVADO: um detector novo só passa a reconhecer o PS depois de
-    // vê-lo solto pelo menos uma vez. Não basta checar o primeiro estado — se
-    // aquele report chegasse com o PS momentaneamente solto (perfeitamente
-    // possível na troca de sessão), a proteção não valeria e a contagem
-    // recomeçaria, disparando o atalho de novo.
-    private bool _aguardandoSoltarPs = true;
-    private bool _toggleComboFired;
+    private DateTime? _shareInicio;
+    private bool _shareDisparou;
+    private DateTime? _optionsInicio;
+    private bool _optionsDisparou;
+
+    private DateTime? _psInicio;
+    private bool _psCueDisparou;
+    private bool _psDesligou;
+    private bool _psLuzDisparou;
+    private bool _psCancelado;   // Share/Options apertados durante a segurada
+    private bool _psTouchpad;    // clique no touchpad durante a segurada
 
     public event Action<HotkeyEvent>? HotkeyTriggered;
 
@@ -46,74 +63,101 @@ public sealed class HotkeyDetector
     /// </summary>
     public void Feed(NormalizedInputState state, DateTime timestampUtc)
     {
-        HandleToggleCombo(state);
-        HandlePsHold(state, timestampUtc);
-    }
-
-    private void HandleToggleCombo(NormalizedInputState state)
-    {
-        bool comboActive = state.Share && state.Options;
-
-        if (comboActive && !_toggleComboFired)
+        if (_aguardandoSoltar)
         {
-            _toggleComboFired = true;
-            HotkeyTriggered?.Invoke(HotkeyEvent.ToggleProfile);
-        }
-        else if (!comboActive)
-        {
-            _toggleComboFired = false;
-        }
-    }
-
-    /// <summary>
-    /// O PS segurado por 1s dispara UM dos dois atalhos, decidido pelo Options:
-    /// com ele, alterna a emulação; sem ele, desliga o controle.
-    ///
-    /// A checagem do Options é TOLERANTE de propósito: basta ele ter sido
-    /// pressionado em algum momento da segurada, não exatamente no instante em
-    /// que o segundo completa. Do contrário, apertar o PS um instante antes do
-    /// Options desligaria o controle sem querer — e desligar não tem volta pela
-    /// sessão, enquanto alternar a emulação é reversível pelo próprio atalho.
-    /// </summary>
-    private void HandlePsHold(NormalizedInputState state, DateTime nowUtc)
-    {
-        // Segurada herdada de um detector anterior: ignora até soltar.
-        if (_aguardandoSoltarPs)
-        {
-            if (!state.Ps) _aguardandoSoltarPs = false;
-
-            _psPressStartedAt = null;
-            _psHoldFired = false;
-            _optionsDuranteSegurada = false;
-            _touchpadDuranteSegurada = false;
+            if (!state.Ps && !state.Share && !state.Options) _aguardandoSoltar = false;
+            ResetarTudo();
             return;
         }
 
-        if (state.Ps)
+        HandleProfileHolds(state, timestampUtc);
+        HandlePs(state, timestampUtc);
+    }
+
+    private void ResetarTudo()
+    {
+        _shareInicio = _optionsInicio = _psInicio = null;
+        _shareDisparou = _optionsDisparou = false;
+        _psCueDisparou = _psDesligou = _psLuzDisparou = _psCancelado = _psTouchpad = false;
+    }
+
+    /// <summary>
+    /// Share OU Options sozinhos (sem o outro e sem o PS) por 1s. Apertar os
+    /// dois ao mesmo tempo, ou junto com o PS, não conta.
+    /// </summary>
+    private void HandleProfileHolds(NormalizedInputState s, DateTime now)
+    {
+        bool share = s.Share && !s.Options && !s.Ps;
+        bool options = s.Options && !s.Share && !s.Ps;
+
+        Segurar(share, ref _shareInicio, ref _shareDisparou, now, HotkeyEvent.SetProfilePs);
+        Segurar(options, ref _optionsInicio, ref _optionsDisparou, now, HotkeyEvent.SetProfileXbox);
+    }
+
+    private void Segurar(bool pressionado, ref DateTime? inicio, ref bool disparou, DateTime now, HotkeyEvent evento)
+    {
+        if (!pressionado)
         {
-            _psPressStartedAt ??= nowUtc;
+            inicio = null;
+            disparou = false;
+            return;
+        }
 
-            if (state.Options) _optionsDuranteSegurada = true;
-            if (state.TouchpadClick) _touchpadDuranteSegurada = true;
+        inicio ??= now;
+        if (!disparou && (now - inicio.Value).TotalMilliseconds >= HoldMs)
+        {
+            disparou = true;
+            HotkeyTriggered?.Invoke(evento);
+        }
+    }
 
-            if (!_psHoldFired &&
-                (nowUtc - _psPressStartedAt.Value).TotalMilliseconds >= PsHoldMillisecondsThreshold)
+    private void HandlePs(NormalizedInputState s, DateTime now)
+    {
+        if (s.Ps)
+        {
+            _psInicio ??= now;
+
+            // Qualquer Share/Options durante a segurada cancela o PS: é o
+            // pareamento (PS + Share) ou um combo que não é nosso.
+            if (s.Share || s.Options) _psCancelado = true;
+            if (s.TouchpadClick) _psTouchpad = true;
+            if (_psCancelado) return;
+
+            double ms = (now - _psInicio.Value).TotalMilliseconds;
+
+            if (_psTouchpad)
             {
-                _psHoldFired = true;
-                // Ordem de prioridade no caso de vários botões segurados
-                // junto: emulação primeiro, por ser a ação mais consequente.
-                HotkeyTriggered?.Invoke(
-                    _optionsDuranteSegurada ? HotkeyEvent.ToggleEmulation
-                    : _touchpadDuranteSegurada ? HotkeyEvent.ToggleLedMode
-                    : HotkeyEvent.PowerOffController);
+                if (!_psLuzDisparou && ms >= HoldMs)
+                {
+                    _psLuzDisparou = true;
+                    HotkeyTriggered?.Invoke(HotkeyEvent.ToggleLedMode);
+                }
+                return;
             }
+
+            if (!_psCueDisparou && ms >= HoldMs)
+            {
+                _psCueDisparou = true;
+                HotkeyTriggered?.Invoke(HotkeyEvent.PsHoldCue);
+            }
+
+            if (!_psDesligou && ms >= PowerOffMs)
+            {
+                _psDesligou = true;
+                HotkeyTriggered?.Invoke(HotkeyEvent.PowerOffController);
+            }
+            return;
         }
-        else
+
+        // PS solto: se foi uma segurada "limpa" de 1s a 3s, alterna a emulação.
+        if (_psInicio != null && !_psCancelado && !_psTouchpad && !_psDesligou && !_psLuzDisparou)
         {
-            _psPressStartedAt = null;
-            _psHoldFired = false;
-            _optionsDuranteSegurada = false;
-            _touchpadDuranteSegurada = false;
+            double ms = (now - _psInicio.Value).TotalMilliseconds;
+            if (ms >= HoldMs && ms < PowerOffMs)
+                HotkeyTriggered?.Invoke(HotkeyEvent.ToggleEmulation);
         }
+
+        _psInicio = null;
+        _psCueDisparou = _psDesligou = _psLuzDisparou = _psCancelado = _psTouchpad = false;
     }
 }

@@ -2,14 +2,15 @@ using DSE.Core.Bluetooth;
 using DSE.Core.Diagnostics;
 using DSE.Core.Hotkeys;
 using DSE.Core.Lightbar;
+using DSE.Core.Profiles;
 using DSE.Core.Virtual;
 using HidSharp;
 
 namespace DSE.Core.Controllers;
 
 /// <summary>
-/// "Escuta" um controle que está com a emulação DESATIVADA, só pra continuar
-/// reconhecendo o atalho de desligar (PS segurado por 1s).
+/// "Escuta" um controle que está com a emulação DESATIVADA, pra continuar
+/// reconhecendo os atalhos (desligar, reativar) e lendo a bateria.
 ///
 /// Com a emulação desativada a sessão normal é desmontada por inteiro — e é
 /// dentro do read loop dela que os atalhos são detectados. Sem alguém lendo os
@@ -24,14 +25,16 @@ namespace DSE.Core.Controllers;
 /// condicionais de "modo monitor" pelo caminho crítico da emulação seria pedir
 /// regressão justamente onde mais custou pra estabilizar.
 ///
-/// Só faz sentido no Bluetooth: desligar o controle é um comando BT pelo MAC.
-/// No cabo não existe desligar (o USB alimenta o aparelho).
+/// Roda no Bluetooth e no cabo. Desligar só existe no Bluetooth (é um comando
+/// BT pelo MAC; no cabo o USB alimenta o aparelho), então no cabo esse atalho
+/// é ignorado.
 /// </summary>
 internal sealed class ControllerMonitor : IDisposable
 {
     private readonly string _serial;
     private readonly string _devicePath;
     private readonly PhysicalControllerType _type;
+    private readonly bool _isBluetooth;
     private readonly HidStream _stream;
     private readonly HidDevice _device;
     private readonly HotkeyDetector _hotkeys = new();
@@ -57,12 +60,22 @@ internal sealed class ControllerMonitor : IDisposable
     /// </summary>
     public event Action<string>? ToggleEmulationRequested;
 
+    /// <summary>Share/Options com a emulação desligada: ligar já neste perfil.</summary>
+    public event Action<string, EmulationProfile>? ProfileRequested;
+
+    /// <summary>Bateria mudou: (serial, percent 0-100, carregando).</summary>
+    public event Action<string, int, bool>? BatteryChanged;
+
+    public int BatteryPercent { get; private set; } = -1;
+    public bool IsCharging { get; private set; }
+
     private ControllerMonitor(string serial, string devicePath, PhysicalControllerType type,
-                              HidDevice device, HidStream stream)
+                              bool isBluetooth, HidDevice device, HidStream stream)
     {
         _serial = serial;
         _devicePath = devicePath;
         _type = type;
+        _isBluetooth = isBluetooth;
         _device = device;
         _stream = stream;
     }
@@ -75,12 +88,6 @@ internal sealed class ControllerMonitor : IDisposable
     public static ControllerMonitor? TryStart(string serial, string devicePath,
                                               PhysicalControllerType type, bool isBluetooth)
     {
-        if (!isBluetooth)
-        {
-            // No cabo não há o que desligar; nem abrimos o dispositivo.
-            return null;
-        }
-
         try
         {
             var device = DeviceList.Local.GetHidDevices()
@@ -93,9 +100,9 @@ internal sealed class ControllerMonitor : IDisposable
                 return null;
             }
 
-            var monitor = new ControllerMonitor(serial, devicePath, type, device, stream);
+            var monitor = new ControllerMonitor(serial, devicePath, type, isBluetooth, device, stream);
             monitor.Start();
-            DseLog.Write($"[monitor] escutando {type} com a emulação desativada (só o atalho de desligar)");
+            DseLog.Write($"[monitor] escutando {type} via {(isBluetooth ? "BT" : "USB")} com a emulação desativada (atalhos e bateria)");
             return monitor;
         }
         catch (Exception ex)
@@ -106,9 +113,35 @@ internal sealed class ControllerMonitor : IDisposable
     }
 
     public string DevicePath => _devicePath;
+    public bool IsBluetooth => _isBluetooth;
+
+    /// <summary>
+    /// Por Bluetooth o controle só manda o report COMPLETO (o que tem bateria e
+    /// todos os botões) depois que o host "puxa" o report de calibração; antes
+    /// disso manda um report simples de outro formato — lido como se fosse o
+    /// completo, vira botão fantasma e bateria desconhecida. A sessão de
+    /// emulação já faz isso ao escrever a luz; aqui (sem emulação) precisamos
+    /// pedir por conta própria, senão o controle que ABRE já desativado não
+    /// mostra bateria nem reconhece o atalho. Falhar aqui não é problema.
+    /// </summary>
+    private void PedirReportCompleto()
+    {
+        try
+        {
+            byte id = _type == PhysicalControllerType.DualShock4 ? (byte)0x02 : (byte)0x05;
+            var buf = new byte[Math.Max(_device.GetMaxFeatureReportLength(), 64)];
+            buf[0] = id;
+            _stream.GetFeature(buf);
+        }
+        catch (Exception ex)
+        {
+            DseLog.Write($"[monitor] não consegui pedir o report completo ao {_type}: {DseLog.Fmt(ex)}");
+        }
+    }
 
     private void Start()
     {
+        if (_isBluetooth) PedirReportCompleto();
         _hotkeys.HotkeyTriggered += OnHotkey;
         _readLoop = Task.Run(() => ReadLoopAsync(_cts.Token));
     }
@@ -118,6 +151,7 @@ internal sealed class ControllerMonitor : IDisposable
         switch (evt)
         {
             case HotkeyEvent.PowerOffController:
+                if (!_isBluetooth) break; // no cabo não há como desligar
                 DseLog.Write($"[monitor] atalho de desligar acionado em {_type}");
                 try { BluetoothDisconnector.TryDisconnect(_serial); }
                 catch (Exception ex) { DseLog.Write($"[monitor] falha ao desligar o controle: {DseLog.Fmt(ex)}"); }
@@ -132,7 +166,50 @@ internal sealed class ControllerMonitor : IDisposable
                 ToggleEmulationRequested?.Invoke(_serial);
                 break;
 
-            // Trocar perfil não faz sentido aqui: não há emulação ativa.
+            case HotkeyEvent.PsHoldCue:
+                // Tique curto: "chegou em 1 s, solte pra ligar a emulação".
+                Tique();
+                break;
+
+            // Share/Options com a emulação desligada: liga já no perfil pedido.
+            case HotkeyEvent.SetProfilePs:
+                PulsoDeConfirmacao();
+                ProfileRequested?.Invoke(_serial, EmulationProfile.DualShock4);
+                break;
+
+            case HotkeyEvent.SetProfileXbox:
+                PulsoDeConfirmacao();
+                ProfileRequested?.Invoke(_serial, EmulationProfile.Xbox360);
+                break;
+        }
+    }
+
+    /// <summary>Escreve vibração pura (sem tocar na luz), por BT ou cabo.</summary>
+    private void Vibrar(byte esquerdo, byte direito)
+    {
+        byte[] report;
+        if (_type == PhysicalControllerType.DualShock4)
+            report = _isBluetooth
+                ? Ds4LightbarReport.BuildBluetoothRumbleReport(esquerdo, direito)
+                : Ds4LightbarReport.BuildUsbRumbleReport(esquerdo, direito);
+        else
+            report = _isBluetooth
+                ? DualSenseLightbarReport.BuildBluetoothRumbleReport(_ledSeq++, esquerdo, direito)
+                : DualSenseLightbarReport.BuildUsbRumbleReport(esquerdo, direito);
+        _stream.Write(report);
+    }
+
+    private void Tique()
+    {
+        try
+        {
+            Vibrar(0, 85);
+            Thread.Sleep(35);
+            Vibrar(0, 0);
+        }
+        catch (Exception ex)
+        {
+            DseLog.Write($"[monitor] tique de 1 s falhou: {DseLog.Fmt(ex)}");
         }
     }
 
@@ -168,13 +245,7 @@ internal sealed class ControllerMonitor : IDisposable
             DseLog.Write($"[monitor] pulso de confirmação falhou: {DseLog.Fmt(ex)}");
         }
 
-        void Escrever(byte esquerdo, byte direito)
-        {
-            var report = _type == PhysicalControllerType.DualShock4
-                ? Ds4LightbarReport.BuildBluetoothRumbleReport(esquerdo, direito)
-                : DualSenseLightbarReport.BuildBluetoothRumbleReport(_ledSeq++, esquerdo, direito);
-            _stream.Write(report);
-        }
+        void Escrever(byte esquerdo, byte direito) => Vibrar(esquerdo, direito);
     }
 
     private async Task ReadLoopAsync(CancellationToken ct)
@@ -184,7 +255,7 @@ internal sealed class ControllerMonitor : IDisposable
         catch { reportLength = 78; }
 
         var buffer = new byte[reportLength];
-        bool isBluetooth = true; // TryStart só monta monitor pra Bluetooth
+        bool isBluetooth = _isBluetooth;
 
         while (!ct.IsCancellationRequested)
         {
@@ -211,6 +282,12 @@ internal sealed class ControllerMonitor : IDisposable
                 continue;
             }
 
+            // Só o report completo (USB 0x01; BT 0x11 no DS4 e 0x31 no DualSense).
+            // Os outros têm outro layout e virariam botão/bateria fantasma.
+            byte expectedId = !isBluetooth ? (byte)0x01
+                : _type == PhysicalControllerType.DualShock4 ? (byte)0x11 : (byte)0x31;
+            if (buffer[0] != expectedId) continue;
+
             try
             {
                 if (_type == PhysicalControllerType.DualShock4)
@@ -219,6 +296,14 @@ internal sealed class ControllerMonitor : IDisposable
                     DualSenseReportParser.Parse(buffer, isBluetooth, _state);
 
                 _hotkeys.Feed(_state, DateTime.UtcNow);
+
+                if (_state.BatteryPercent >= 0 &&
+                    (_state.BatteryPercent != BatteryPercent || _state.IsCharging != IsCharging))
+                {
+                    BatteryPercent = _state.BatteryPercent;
+                    IsCharging = _state.IsCharging;
+                    BatteryChanged?.Invoke(_serial, BatteryPercent, IsCharging);
+                }
             }
             catch (Exception ex)
             {

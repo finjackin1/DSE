@@ -37,6 +37,8 @@ public sealed class NormalizedInputState
     // Bateria: nível 0-100% e se está carregando. -1 = desconhecido/não lido.
     public int BatteryPercent = -1;
     public bool IsCharging;
+    // Byte cru de bateria do report (-1 = não lido). Só pra diagnóstico no log.
+    public int BatteryRaw = -1;
 
     /// <summary>
     /// Volta todos os campos ao estado inicial. Existe porque o objeto é
@@ -45,7 +47,7 @@ public sealed class NormalizedInputState
     /// campos são preenchidos só condicionalmente pelos parsers — bateria,
     /// giroscópio, touch — então, sem zerar antes, sobraria valor do frame
     /// anterior. Precisa reproduzir EXATAMENTE os padrões da classe, e o
-    /// único diferente de zero/false é o BatteryPercent.
+    /// únicos diferentes de zero/false são BatteryPercent e BatteryRaw.
     /// </summary>
     public void Reset()
     {
@@ -62,6 +64,7 @@ public sealed class NormalizedInputState
         TouchX = TouchY = 0;
         BatteryPercent = -1;
         IsCharging = false;
+        BatteryRaw = -1;
     }
 }
 

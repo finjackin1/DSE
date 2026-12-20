@@ -24,10 +24,12 @@ $ok = $false
 $estavaAberto = $false
 $exe = Join-Path $saida 'DSE.App.exe'
 try {
-    # Primeiro dotnet com SDK: o do PATH (pode ser so o runtime) ou o portatil em A:\opt\dotnet.
-    $dotnet = @((Get-Command dotnet -All -ErrorAction SilentlyContinue).Source) + 'A:\opt\dotnet\dotnet.exe' |
-        Where-Object { $_ -and (Test-Path $_) -and (& $_ --list-sdks) } | Select-Object -First 1
-    if (-not $dotnet) { throw '.NET SDK nao encontrado (PATH ou A:\opt\dotnet)' }
+    # Primeiro dotnet com SDK: FINJ_DOTNET > ..\_ferramentas\dotnet (preparar-pc.ps1) > A:\opt\dotnet > PATH (pode ser so o runtime).
+    $dotnet = @($env:FINJ_DOTNET, (Join-Path $raiz '..\_ferramentas\dotnet\dotnet.exe'), 'A:\opt\dotnet\dotnet.exe') + @((Get-Command dotnet -All -ErrorAction SilentlyContinue).Source) |
+        Where-Object { $_ -and (Test-Path $_) -and (& $_ --list-sdks 2>$null) } | Select-Object -First 1
+    if (-not $dotnet) { throw '.NET SDK nao encontrado: rode _perfil\preparar-pc.ps1' }
+    $dotnet = (Resolve-Path $dotnet).Path
+    if ($dotnet -notlike "$env:ProgramFiles*") { $env:NUGET_PACKAGES = Join-Path (Split-Path (Split-Path $dotnet)) 'nuget-pacotes' }
 
     # Copia so o codigo (sem bin/obj) para a pasta temporaria.
     New-Item -ItemType Directory -Force $temp | Out-Null

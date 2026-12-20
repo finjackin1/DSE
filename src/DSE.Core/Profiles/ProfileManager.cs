@@ -14,6 +14,7 @@ public sealed class ProfileManager
     private readonly object _lock = new();
     private Dictionary<string, EmulationProfile> _profiles = new();
     private Dictionary<string, LedMode> _leds = new();
+    private Dictionary<string, bool> _disabled = new();
 
     public EmulationProfile DefaultProfile { get; set; } = EmulationProfile.Xbox360;
 
@@ -79,12 +80,34 @@ public sealed class ProfileManager
         }
     }
 
+    /// <summary>
+    /// Controles com a emulação DESATIVADA pelo usuário. Fica em emulacao.json
+    /// (ao lado do profiles.json) pra o estado sobreviver a reconexões e a
+    /// reinícios do DSE, igual ao perfil e à luz de cada controle.
+    /// </summary>
+    public IReadOnlyList<string> GetDisabledSerials()
+    {
+        lock (_lock) return _disabled.Where(p => p.Value).Select(p => p.Key).ToList();
+    }
+
+    public void SetEmulationDisabled(string controllerSerial, bool disabled)
+    {
+        lock (_lock)
+        {
+            if (disabled) _disabled[controllerSerial] = true;
+            else if (!_disabled.Remove(controllerSerial)) return;
+            SaveFile(DisabledPath, _disabled);
+        }
+    }
+
     private string LedsPath => Path.Combine(Path.GetDirectoryName(_storePath)!, "leds.json");
+    private string DisabledPath => Path.Combine(Path.GetDirectoryName(_storePath)!, "emulacao.json");
 
     private void Load()
     {
         _profiles = LoadFile<EmulationProfile>(_storePath);
         _leds = LoadFile<LedMode>(LedsPath);
+        _disabled = LoadFile<bool>(DisabledPath);
     }
 
     private static Dictionary<string, T> LoadFile<T>(string path)

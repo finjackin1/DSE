@@ -140,11 +140,8 @@ public partial class App : Application
 
         _settings = new AppSettingsService();
         InicioWindows.Atualizar();
-        _watcher = new ControllerWatcher
-        {
-            AutoDisableBluetoothOnUsb = _settings.Current.AutoDisableBluetoothOnUsb
-            // Auto power off (10min idle) é FIXO: usa os defaults do watcher.
-        };
+        // Auto power off (10min idle) é FIXO: usa os defaults do watcher.
+        _watcher = new ControllerWatcher();
 
         _atalhos = new AtalhosGlobais();
         _atalhos.Disparou += ExecutarAtalho;

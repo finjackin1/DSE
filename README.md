@@ -20,8 +20,10 @@ ou Bluetooth, reconhece o controle sozinho e não precisa de configuração.
   você quiser usá-lo nativamente (em jogos da Steam com suporte a DualSense, por
   exemplo).
 - **Desliga sozinho** o controle esquecido ligado depois de 10 minutos parado.
-- **Desliga o Bluetooth automaticamente** quando você pluga o cabo USB no mesmo
-  controle, evitando conexão duplicada.
+- **Cabo tem prioridade**: ao plugar o USB num controle que está no Bluetooth, o
+  Bluetooth dele é derrubado e o controle segue só pelo cabo, sem conexão
+  duplicada para os jogos enxergarem. Vale também se o Bluetooth tentar
+  conectar com o cabo já plugado.
 - **Lembra cada controle**: o perfil e o modo da luz voltam como você deixou,
   mesmo depois de reiniciar o PC.
 - **Atalhos do teclado** (opcionais) para mostrar a janela, trocar o perfil,
@@ -32,20 +34,27 @@ ou Bluetooth, reconhece o controle sozinho e não precisa de configuração.
 
 | Atalho | O que faz |
 |---|---|
-| `Share` + `Options` | Alterna entre os perfis Xbox 360 e DualShock 4 |
-| `PS` segurado por 1s | Desliga o controle (só por Bluetooth) |
-| `Options` + `PS` por 1s | Liga/desliga a emulação daquele controle |
+| `Share` segurado por 1s | Perfil PlayStation (DualShock 4); se já estiver nele, nada muda |
+| `Options` segurado por 1s | Perfil Xbox 360; se já estiver nele, nada muda |
+| `PS` segurado por 1s e solto | Liga/desliga a emulação daquele controle |
+| `PS` segurado por 3s | Desliga o controle (só por Bluetooth), sem mexer na emulação |
 | Clique no touchpad + `PS` por 1s | Alterna o LED entre a cor do perfil e a cor que o jogo pedir |
 
-Os atalhos do `PS` continuam funcionando mesmo com a emulação desativada,
-enquanto o DSE estiver aberto. É assim que dá pra reativar a emulação sem tocar
-no teclado.
+Cada controle guarda o próprio perfil, a luz e se a emulação está ligada, então
+dá para usar vários ao mesmo tempo (DualSense e DualShock 4, cada um num perfil
+ou com a emulação desligada) sem um atrapalhar o outro.
 
-O controle avisa pelo tato qual atalho pegou: ativar a emulação dá um tremor
-grave subindo, desativar dá o mesmo tremor descendo, e a troca do modo do LED dá
-dois toques secos. **Solte os botões assim que sentir a vibração.** Segurar o
-`PS` por cerca de 10 segundos desliga o controle, e isso é do próprio aparelho,
-não do DSE.
+Os atalhos funcionam em qualquer modo (Xbox, DualShock 4 ou emulação desativada),
+por cabo ou Bluetooth, em qualquer controle, enquanto o DSE estiver aberto. Com a
+emulação desativada, `Share` ou `Options` por 1s ligam a emulação já no perfil
+PlayStation ou Xbox; o `PS` solto liga no último perfil usado.
+
+O `PS` tem dois tempos: aos 1s o controle dá um toque bem leve ("pode soltar para
+alternar a emulação"); se continuar segurando até 3s, ele desliga. O controle
+também avisa pelo tato qual atalho pegou: ativar a emulação dá um tremor grave
+subindo, desativar dá o mesmo tremor descendo, e a troca do modo do LED dá dois
+toques secos. Segurar o `PS` por cerca de 10 segundos desliga o controle, e isso
+é do próprio aparelho, não do DSE.
 
 ## Na janela
 
@@ -59,7 +68,7 @@ não do DSE.
   Bluetooth do Windows num clique.
 - O botão **?** abre a lista completa de atalhos do controle; o botão de
   **opções** abre: iniciar com o Windows (e iniciar mais rápido), iniciar
-  minimizado, desligar o Bluetooth ao plugar o cabo, procurar atualização e os
+  minimizado, procurar atualização e os
   atalhos do teclado.
 - O **X** esconde o DSE na bandeja; segurar o X por 1 segundo fecha de vez.
 - Na bandeja, um clique abre a janela e outro clique fecha; o duplo clique só

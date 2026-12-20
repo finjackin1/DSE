@@ -92,6 +92,21 @@ public sealed class ControllerWatcher : IDisposable
 
     private readonly CancellationTokenSource _cts = new();
 
+    public ControllerWatcher()
+    {
+        // O "emulação desativada" de cada controle é gravado em disco: volta
+        // como estava depois de reconectar ou de reabrir o DSE.
+        foreach (var serial in _profileManager.GetDisabledSerials())
+            _disabledSerials.Add(serial);
+    }
+
+    /// <summary>
+    /// Controle chegou (conectou, ou o DSE abriu com ele ligado) já com a
+    /// emulação desativada: não há sessão, só o monitor. A janela precisa disso
+    /// pra mostrar o card (e a bateria) dele.
+    /// </summary>
+    public event Action<ActiveControllerInfo>? ControllerConnectedDisabled;
+
     /// <summary>Controle conectado e emulação ativa (recém-conectado ou reativado).</summary>
     public event Action<ActiveControllerInfo>? ControllerConnected;
     /// <summary>Controle desconectado de verdade (fisicamente) — some da UI.</summary>
@@ -112,13 +127,6 @@ public sealed class ControllerWatcher : IDisposable
     public event Action<string>? LedModeChanged;
 
     public bool IsRunning { get; private set; }
-
-    /// <summary>
-    /// Quando true, se um controle já conectado por Bluetooth também for
-    /// plugado via USB, o Bluetooth dele é desligado automaticamente. O App
-    /// sincroniza isso com a configuração do usuário.
-    /// </summary>
-    public bool AutoDisableBluetoothOnUsb { get; set; } = true;
 
     /// <summary>
     /// Quando true, desliga o controle automaticamente após ficar ocioso
@@ -182,7 +190,12 @@ public sealed class ControllerWatcher : IDisposable
     public (int percent, bool charging) GetBattery(string serial)
     {
         lock (_sync)
-            return _sessions.TryGetValue(serial, out var session) ? (session.BatteryPercent, session.IsCharging) : (-1, false);
+        {
+            if (_sessions.TryGetValue(serial, out var session)) return (session.BatteryPercent, session.IsCharging);
+            // Emulação desativada: quem lê o controle é o monitor.
+            if (_monitors.TryGetValue(serial, out var monitor)) return (monitor.BatteryPercent, monitor.IsCharging);
+            return (-1, false);
+        }
     }
 
     /// <summary>
@@ -223,6 +236,7 @@ public sealed class ControllerWatcher : IDisposable
                 if (!_disabledSerials.Add(serial)) return;
                 _sessions.TryGetValue(serial, out session);
             }
+            _profileManager.SetEmulationDisabled(serial, true);
 
             // Fora do lock: o teardown escreve no controle e descarta recursos.
             if (session != null)
@@ -245,6 +259,7 @@ public sealed class ControllerWatcher : IDisposable
             {
                 if (!_disabledSerials.Remove(serial)) return;
             }
+            _profileManager.SetEmulationDisabled(serial, false);
 
             // Solta o dispositivo antes de montar a sessão de emulação.
             StopMonitor(serial);
@@ -267,11 +282,12 @@ public sealed class ControllerWatcher : IDisposable
         }
     }
 
-    private static HidDevice? FindPhysicalDeviceBySerial(string serial)
+    private static HidDevice? FindPhysicalDeviceBySerial(string serial, string? excludePath = null)
     {
         foreach (var device in DeviceList.Local.GetHidDevices()
                      .Where(d => ControllerConstants.IsSupported(d.VendorID, d.ProductID))
-                     .Where(d => ControllerConstants.IsLikelyPhysicalDevice(d.DevicePath)))
+                     .Where(d => ControllerConstants.IsLikelyPhysicalDevice(d.DevicePath))
+                     .Where(d => !string.Equals(d.DevicePath, excludePath, StringComparison.OrdinalIgnoreCase)))
         {
             var s = ControllerSerial.Read(device, IsLikelyBluetooth(device));
             if ((s ?? device.DevicePath) == serial) return device;
@@ -495,25 +511,77 @@ public sealed class ControllerWatcher : IDisposable
             SerialNumber = info.SerialNumber ?? info.DevicePath
         });
 
+    /// <summary>O cabo USB deste controle já está ativo (sessão ou monitor)?</summary>
+    private bool CaboAtivo(string serial)
+    {
+        lock (_sync)
+        {
+            if (_sessions.TryGetValue(serial, out var s) && !s.IsBluetooth && !s.TornDown) return true;
+            if (_monitors.TryGetValue(serial, out var m) && !m.IsBluetooth) return true;
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// Derruba a conexão Bluetooth de um controle que já está no cabo. Se o
+    /// Windows não deixar desligar, esconde o caminho BT no HidHide pra nenhum
+    /// jogo enxergar uma segunda cópia do mesmo controle.
+    /// </summary>
+    private void ExpulsarBluetooth(string serial, string devicePath)
+    {
+        bool desligou = false;
+        try { desligou = BluetoothDisconnector.TryDisconnect(serial); }
+        catch { /* cai no plano B abaixo */ }
+
+        DseLog.Write($"[watcher] Bluetooth do controle com cabo derrubado (desligou={desligou})");
+        if (!desligou)
+        {
+            try { _hidHide.HideDevice(devicePath); }
+            catch { /* sem HidHide, o pior caso é a cópia ficar visível */ }
+        }
+    }
+
     private void OnControllerArrived(DetectedDeviceInfo info)
     {
         var serial = info.SerialNumber;
 
-        ControllerSession? btSessionToDrop = null;
-        bool monitorarDesativado = false;
-        lock (_sync)
+        // Cabo tem prioridade sempre: um controle que já está no USB não pode
+        // ter também uma conexão Bluetooth viva, senão os jogos veriam dois.
+        if (info.IsBluetooth && CaboAtivo(serial))
         {
-            if (_disabledSerials.Contains(serial))
-            {
-                // Emulação desativada pra este controle: não monta sessão, mas
-                // passa a escutar pra o atalho de desligar continuar valendo
-                // (inclusive quando ele reconecta já desativado).
-                monitorarDesativado = !_monitors.ContainsKey(serial);
-            }
+            ExpulsarBluetooth(serial, info.DevicePath);
+            return;
         }
 
-        if (monitorarDesativado)
+        ControllerSession? btSessionToDrop = null;
+        bool desativado;
+        ControllerMonitor? monitorAntigo = null;
+        lock (_sync)
         {
+            desativado = _disabledSerials.Contains(serial);
+            if (desativado) _monitors.TryGetValue(serial, out monitorAntigo);
+        }
+
+        if (desativado)
+        {
+            // Emulação desativada pra este controle: não monta sessão, mas
+            // passa a escutar (atalhos + bateria), inclusive quando ele
+            // reconecta já desativado ou o DSE abre com ele ligado.
+            if (monitorAntigo != null)
+            {
+                // Já escutando por OUTRO caminho (BT e cabo do mesmo controle).
+                // Plugou o cabo e o BT sai: o cabo assume, igual à emulação ativa.
+                // Sem a regra de BT-sai, o monitor atual segue e, quando cair,
+                // a rotina de troca (OnControllerRemoved) passa pro outro.
+                if (monitorAntigo.DevicePath == info.DevicePath) return;
+                if (!(!info.IsBluetooth && monitorAntigo.IsBluetooth)) return;
+
+                try { BluetoothDisconnector.TryDisconnect(serial); }
+                catch { /* se falhar, segue — o pior caso é ter as duas conexões */ }
+                StopMonitor(serial);
+            }
+
+            ControllerConnectedDisabled?.Invoke(NewInfoDisabled(info));
             StartMonitorAfterTeardown(serial, info.DevicePath, info.Type, info.IsBluetooth);
             return;
         }
@@ -524,7 +592,7 @@ public sealed class ControllerWatcher : IDisposable
             // Auto-Disable BT: se este dispositivo chegou por USB e o MESMO
             // controle (mesmo serial/MAC) já tem uma sessão ativa por
             // Bluetooth, ela precisa cair pro USB assumir.
-            if (AutoDisableBluetoothOnUsb && !info.IsBluetooth
+            if (!info.IsBluetooth
                 && _sessions.TryGetValue(serial, out var existingBtSession)
                 && existingBtSession.IsBluetooth)
             {
@@ -694,19 +762,60 @@ public sealed class ControllerWatcher : IDisposable
             }
         }
 
+        // O MESMO controle pode ainda estar ligado por OUTRO caminho (BT caiu e o
+        // cabo continua, ou o contrário). Sem isto, ele ficava sem card, sem
+        // bateria e sem emulação até religar — mesmo conectado ao PC.
+        var serialAlvo = monitorSerial ?? session?.Serial;
+        HidDevice? sucessor = serialAlvo == null ? null : FindPhysicalDeviceBySerial(serialAlvo, devicePath);
+
         if (monitorSerial != null)
         {
             StopMonitor(monitorSerial);
 
-            // O controle sumiu enquanto estava apenas sendo monitorado (com a
-            // emulação desativada). Como não há sessão pra desmontar, ninguém
-            // avisaria a interface — e o card ficava na tela pra sempre, como
-            // se o controle seguisse conectado.
-            ControllerDisconnected?.Invoke(monitorSerial);
+            if (sucessor == null)
+            {
+                // O controle sumiu enquanto estava apenas sendo monitorado (com a
+                // emulação desativada). Como não há sessão pra desmontar, ninguém
+                // avisaria a interface — e o card ficava na tela pra sempre, como
+                // se o controle seguisse conectado.
+                ControllerDisconnected?.Invoke(monitorSerial);
+            }
         }
 
-        if (session != null) TeardownSession(session, isManualDisable: false);
+        if (session != null) TeardownSession(session, isManualDisable: false, suppressNotify: sucessor != null);
+
+        if (sucessor != null && serialAlvo != null)
+        {
+            DseLog.Write($"[watcher] controle trocou de caminho ({(IsLikelyBluetooth(sucessor) ? "BT" : "USB")} assume)");
+            OnControllerArrived(new DetectedDeviceInfo
+            {
+                Type = ControllerConstants.IdentifyController(sucessor.VendorID, sucessor.ProductID),
+                VendorId = sucessor.VendorID,
+                ProductId = sucessor.ProductID,
+                DevicePath = sucessor.DevicePath,
+                IsBluetooth = IsLikelyBluetooth(sucessor),
+                SerialNumber = serialAlvo
+            });
+
+            // Se o outro caminho era só um resto (não deu pra abrir), nada
+            // assumiu: avisa a janela pra não deixar o card parado na tela.
+            if (session != null)
+            {
+                bool assumiu;
+                lock (_sync) assumiu = _sessions.ContainsKey(serialAlvo) || _disabledSerials.Contains(serialAlvo);
+                if (!assumiu) ControllerDisconnected?.Invoke(serialAlvo);
+            }
+        }
     }
+
+    private ActiveControllerInfo NewInfoDisabled(DetectedDeviceInfo info) => new()
+    {
+        Serial = info.SerialNumber,
+        Type = info.Type,
+        IsBluetooth = info.IsBluetooth,
+        Profile = _profileManager.GetProfile(info.SerialNumber),
+        LedMode = _profileManager.GetLedMode(info.SerialNumber)
+    };
 
     private void TeardownSession(ControllerSession session, bool isManualDisable, bool suppressNotify = false)
     {
@@ -935,6 +1044,12 @@ public sealed class ControllerWatcher : IDisposable
                     session.LastActivityUtc = DateTime.UtcNow;
                 }
                 session.LastInputSnapshot = parsedState;
+
+                if (parsedState.BatteryRaw != session.BatteryRaw)
+                {
+                    session.BatteryRaw = parsedState.BatteryRaw;
+                    DseLog.Write($"[bateria] {session.Type} via {(session.IsBluetooth ? "BT" : "USB")}: byte 0x{parsedState.BatteryRaw:X2} → {parsedState.BatteryPercent}%{(parsedState.IsCharging ? " carregando" : "")}");
+                }
 
                 // Atualiza bateria só quando muda (evita spam de evento a
                 // ~250Hz; o nível muda de minuto em minuto).
@@ -1181,11 +1296,25 @@ public sealed class ControllerWatcher : IDisposable
     {
         switch (evt)
         {
-            case HotkeyEvent.ToggleProfile:
-                ApplyProfile(session, session.VirtualController.ActiveProfile.Toggle());
+            // Share = perfil PS, Options = perfil Xbox. Já estando no perfil
+            // pedido, ApplyProfile não faz nada.
+            case HotkeyEvent.SetProfilePs:
+                ApplyProfile(session, EmulationProfile.DualShock4);
+                break;
+
+            case HotkeyEvent.SetProfileXbox:
+                ApplyProfile(session, EmulationProfile.Xbox360);
+                break;
+
+            case HotkeyEvent.PsHoldCue:
+                // Tique bem leve no motor direito: "chegou em 1 s, solte pra alternar a emulação".
+                _ = VibrarAsync(session, (0, 85, 35));
                 break;
 
             case HotkeyEvent.PowerOffController:
+                // No cabo não há o que desligar (o USB alimenta o controle):
+                // não derruba a sessão, o controle segue emulando e com bateria.
+                if (!session.IsBluetooth) break;
                 PowerOff(session);
                 break;
 
@@ -1336,6 +1465,12 @@ public sealed class ControllerWatcher : IDisposable
             // escutar — ele se encerra sozinho.
             monitor.PoweredOff += s => StopMonitor(s);
             monitor.ToggleEmulationRequested += RequestReenableEmulation;
+            monitor.ProfileRequested += (s, perfil) =>
+            {
+                _profileManager.SetProfile(s, perfil); // a sessão nova nasce neste perfil
+                RequestReenableEmulation(s);
+            };
+            monitor.BatteryChanged += (s, pct, chg) => BatteryChanged?.Invoke(s, pct, chg);
 
             bool descartar = false;
             lock (_sync)
@@ -1343,7 +1478,11 @@ public sealed class ControllerWatcher : IDisposable
                 if (!_disabledSerials.Contains(serial) || !_monitors.TryAdd(serial, monitor))
                     descartar = true;
             }
-            if (descartar) monitor.Dispose();
+            if (descartar) { monitor.Dispose(); return; }
+
+            // A primeira leitura pode ter chegado antes do registro acima.
+            if (monitor.BatteryPercent >= 0)
+                BatteryChanged?.Invoke(serial, monitor.BatteryPercent, monitor.IsCharging);
         });
     }
 
@@ -1486,6 +1625,7 @@ public sealed class ControllerWatcher : IDisposable
         public (byte r, byte g, byte b) CurrentColor { get; set; }
         public int BatteryPercent { get; set; } = -1;
         public bool IsCharging { get; set; }
+        public int BatteryRaw { get; set; } = -1;
         public CancellationTokenSource? LedLoopCts { get; set; }
         public Task? ReadLoopTask { get; set; }
         public Task? LedLoopTask { get; set; }

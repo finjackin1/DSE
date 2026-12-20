@@ -61,7 +61,10 @@ public static class Ds4ReportParser
         // ao payload — por isso NÃO somamos o 'off' aqui (somar daria byte
         // 31/35, deslocado, e leria lixo → percentual errado).
         // Os 4 bits baixos = nível; o 5º bit (0x10) = cabo USB conectado.
-        // Nível: 0-10 com cabo, 0-9 na bateria.
+        // Mesma regra do hid-playstation do Linux: nível 0-10 nos dois casos
+        // (nível*10+5, até 100). No cabo, 11 = carga completa; acima disso
+        // é erro de carga — ainda assim mostra o último nível válido em vez
+        // de sumir com a bateria enquanto carrega.
         int batteryByteIndex = isBluetooth ? 32 : 30;
         if (batteryByteIndex < report.Length)
         {
@@ -69,12 +72,9 @@ public static class Ds4ReportParser
             int rawLevel = batteryByte & 0x0F;
             bool cableConnected = (batteryByte & 0x10) != 0;
 
-            state.IsCharging = cableConnected && rawLevel <= 10;
-
-            // Normaliza pra 0-100%. Escala 0-10 (cabo) ou 0-9 (bateria).
-            int max = cableConnected ? 10 : 9;
-            int clamped = Math.Min(rawLevel, max);
-            state.BatteryPercent = (int)Math.Round(clamped / (double)max * 100);
+            state.BatteryRaw = batteryByte;
+            state.IsCharging = cableConnected && rawLevel < 11;
+            state.BatteryPercent = rawLevel >= 10 ? 100 : rawLevel * 10 + 5;
         }
 
     }
