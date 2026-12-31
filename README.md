@@ -11,6 +11,8 @@ ou Bluetooth, reconhece o controle sozinho e não precisa de configuração.
 - **Emulação por perfil**: Xbox 360 (funciona em quase todo jogo de PC)
   ou DualShock 4 (mantém giroscópio, touchpad e lightbar nos jogos que suportam).
 - **Troca de perfil na hora**, sem fechar o jogo.
+- **Perfil por programa**: aprende qual perfil você mais usa em cada jogo e troca
+  sozinho quando ele abre.
 - **Vibração dos jogos** repassada ao controle, nos dois perfis, por USB ou
   Bluetooth.
 - **Controle da lightbar**: cor fixa por perfil ou repasse da cor que o jogo pedir.
@@ -36,8 +38,8 @@ ou Bluetooth, reconhece o controle sozinho e não precisa de configuração.
 |---|---|
 | `Share` segurado por 1s | Perfil PlayStation (DualShock 4); se já estiver nele, nada muda |
 | `Options` segurado por 1s | Perfil Xbox 360; se já estiver nele, nada muda |
-| `PS` segurado por 1s e solto | Liga/desliga a emulação daquele controle |
-| `PS` segurado por 3s | Desliga o controle (só por Bluetooth), sem mexer na emulação |
+| `PS` segurado por 0,5s e solto | Liga/desliga a emulação daquele controle |
+| `PS` segurado por 1s | Desliga o controle (só por Bluetooth), sem mexer na emulação |
 | Clique no touchpad + `PS` por 1s | Alterna o LED entre a cor do perfil e a cor que o jogo pedir |
 
 Cada controle guarda o próprio perfil, a luz e se a emulação está ligada, então
@@ -49,12 +51,26 @@ por cabo ou Bluetooth, em qualquer controle, enquanto o DSE estiver aberto. Com 
 emulação desativada, `Share` ou `Options` por 1s ligam a emulação já no perfil
 PlayStation ou Xbox; o `PS` solto liga no último perfil usado.
 
-O `PS` tem dois tempos: aos 1s o controle dá um toque bem leve ("pode soltar para
-alternar a emulação"); se continuar segurando até 3s, ele desliga. O controle
+O `PS` tem dois tempos: aos 0,5s o controle dá um toque suave e fraco ("pode soltar para
+alternar a emulação"); se continuar segurando até 1s, ele desliga. O controle
 também avisa pelo tato qual atalho pegou: ativar a emulação dá um tremor grave
 subindo, desativar dá o mesmo tremor descendo, e a troca do modo do LED dá dois
 toques secos. Segurar o `PS` por cerca de 10 segundos desliga o controle, e isso
 é do próprio aparelho, não do DSE.
+
+## Perfil por programa
+
+O DSE conta o tempo em que você usa o controle em cada programa, separado por
+controle. Com 2 minutos de uso, o perfil mais usado (pelo menos 60% do tempo) vira
+o favorito daquele programa, e das próximas vezes o DSE troca sozinho.
+
+- **Trocou à mão?** Sua escolha vale até fechar o programa. Com 1 minuto de uso
+  depois da troca, ela vira o novo favorito.
+- **Fechou o programa?** Volta o perfil que você usava antes.
+- **Programa sem favorito** não muda nada.
+
+O que ele aprende fica só no seu PC, em `%AppData%\DSE.App\programas.json`. Dá para
+desligar nas opções, em **Perfil por programa**.
 
 ## Na janela
 
@@ -68,8 +84,7 @@ toques secos. Segurar o `PS` por cerca de 10 segundos desliga o controle, e isso
   Bluetooth do Windows num clique.
 - O botão **?** abre a lista completa de atalhos do controle; o botão de
   **opções** abre: iniciar com o Windows (e iniciar mais rápido), iniciar
-  minimizado, procurar atualização e os
-  atalhos do teclado.
+  minimizado, perfil por programa, procurar atualização e os atalhos do teclado.
 - O **X** esconde o DSE na bandeja; segurar o X por 1 segundo fecha de vez.
 - Na bandeja, um clique abre a janela e outro clique fecha; o duplo clique só
   abre. O **botão direito** mostra os controles conectados com a bateria
@@ -87,27 +102,30 @@ Não há instalador: a pasta é autocontida e pode ficar onde você quiser.
 
 ### Como compilar
 
-O portable publicado nas Releases sai deste mesmo código. Para gerar o seu:
+O DSE é escrito em Rust, na pasta `rust`. Para gerar o seu:
 
 ```
 git clone https://github.com/finjackin1/DSE.git
 cd DSE
-powershell -ExecutionPolicy Bypass -File ferramentas\empacotar.ps1
+powershell -ExecutionPolicy Bypass -File rust\empacotar.ps1
 ```
 
-O resultado fica em `dist\DSE\DSE.App.exe` (e o zip em `dist\`). Para apenas
-rodar em desenvolvimento: `dotnet run --project src\DSE.App`.
+O resultado fica em `dist-rust\DSE\DSE.App.exe` (e o zip em `dist-rust\`). Para
+apenas rodar em desenvolvimento, dentro da pasta `rust`: `cargo run`. Os testes
+rodam com `cargo test`.
 
-Precisa do [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0)
-(o SDK, não só o Runtime). Os pacotes NuGet são restaurados automaticamente.
-A solução também abre direto no Visual Studio 2022 pelo `DSE.sln`.
+Precisa do [Rust](https://rustup.rs) (alvo `x86_64-pc-windows-msvc`) e do
+[Build Tools do Visual Studio](https://visualstudio.microsoft.com/visual-cpp-build-tools/)
+com a carga de trabalho de C++. O Cargo baixa as dependências sozinho. Mais
+detalhes em [rust/README.md](rust/README.md).
+
+A versão anterior, em C#, continua na pasta `src`.
 
 ### Requisitos
 
 | Item | Observação |
 |---|---|
 | Windows 10 ou 11, 64 bits | |
-| [.NET 8 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/8.0) | Se faltar, o Windows avisa com o link ao abrir o programa |
 | [ViGEmBus](https://github.com/nefarius/ViGEmBus) | Cria os controles virtuais. O assistente do DSE instala |
 | [HidHide](https://github.com/nefarius/HidHide) | Esconde o controle físico para o jogo não ver dois. O assistente instala |
 

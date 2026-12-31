@@ -1,0 +1,26 @@
+DSE (versão em Rust) - Avisos de terceiros
+==========================================
+
+O DSE é distribuído sob a GNU General Public License v3.0 (arquivo LICENSE).
+
+1. DENTRO DO PROGRAMA
+
+windows-sys / windows-link
+  MIT License ou Apache License 2.0
+  Copyright (c) Microsoft Corporation
+  https://github.com/microsoft/windows-rs
+
+Biblioteca padrão do Rust
+  MIT License ou Apache License 2.0
+  Copyright (c) The Rust Project Contributors
+  https://github.com/rust-lang/rust
+
+Os protocolos do ViGEmBus e do HidHide foram implementados a partir do código
+publicado por Nefarius Software Solutions e.U. (MIT):
+  https://github.com/nefarius/ViGEmClient
+  https://github.com/nefarius/HidHide
+
+2. DRIVERS (instalados à parte, NÃO distribuídos com o DSE)
+
+ViGEmBus - BSD 3-Clause License - https://github.com/nefarius/ViGEmBus
+HidHide  - MIT License - https://github.com/nefarius/HidHide
