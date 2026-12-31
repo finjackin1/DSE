@@ -1,0 +1,3 @@
+[build]
+# CRT estático: o exe roda num Windows limpo, sem o Visual C++ Redistributable.
+rustflags = ["-C", "target-feature=+crt-static"]

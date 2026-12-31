@@ -40,3 +40,5 @@ relatorios/
 Thumbs.db
 desktop.ini
 .DS_Store
+rust/target/
+dist-rust/
