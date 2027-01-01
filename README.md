@@ -202,4 +202,7 @@ modificar e redistribuir o programa; se distribuir uma versão modificada, ela
 precisa vir também sob a GPLv3, com o código-fonte disponível.
 
 As bibliotecas e drivers de terceiros usados pelo DSE, com suas respectivas
-licenças, estão listados em [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt).
+licenças, estão listados em
+[rust/THIRD-PARTY-NOTICES.txt](rust/THIRD-PARTY-NOTICES.txt) (no zip da release, é o
+`THIRD-PARTY-NOTICES.txt` ao lado do programa). Os da versão antiga, em C#, continuam
+em [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt).
